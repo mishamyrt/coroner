@@ -1,17 +1,20 @@
 {
-  "radius": 32,
+  "radius": 24,
   "curve": "continuous",
   "topInset": 32,
   "builtIn": {
-    "topLeft": 24,
-    "topRight": 24,
+    "radius": 24,
     "fullscreen": {
       "radius": 0,
-      "topInset": 32
+      "topInset": 0
     }
   },
   "external": {
-    "radius": 24,
-    "curve": "circular"
+    "radius": 12,
+    "curve": "circular",
+    "fullscreen": {
+      "radius": 0,
+      "topInset": 0
+    }
   }
 }

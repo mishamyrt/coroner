@@ -54,6 +54,26 @@ static void testConfig(void) {
     assert(strstr(error, "config.builtIn.fullscreen.size"));
 }
 
+static void testFullscreenOff(void) {
+    char error[512];
+    Config *cfg = parseConfig(
+        "{\"topInset\":32,\"topLeft\":8,"
+        "\"builtIn\":{\"radius\":24,\"fullscreen\":{\"radius\":0,\"topInset\":0}},"
+        "\"external\":{\"radius\":12,\"curve\":\"circular\",\"fullscreen\":{\"radius\":0,\"topInset\":0}}}",
+        error, sizeof error);
+    assert(cfg && hasFullscreenStyle(cfg));
+    for (int builtIn = 0; builtIn <= 1; builtIn++) {
+        CornerStyle full = displayStyle(cfg, builtIn, "", true);
+        CornerStyle desktop = displayStyle(cfg, builtIn, "", false);
+        assert(full.topInset == 0 && desktop.topInset == 32);
+        for (Corner c = 0; c < CornerCount; c++) {
+            assert(full.radius[c] == 0);
+            assert(desktop.radius[c] == (builtIn ? 24 : 12));
+        }
+    }
+    freeConfig(cfg);
+}
+
 static void testGeometry(void) {
     CGRect s = CGRectMake(-1280, -180, 1280, 900);
     assert(CGRectEqualToRect(cornerFrame(s, TopLeft, 16, 24), CGRectMake(-1280, -156, 32, 32)));
@@ -87,6 +107,7 @@ static void testPixels(void) {
 
 int main(void) {
     testConfig();
+    testFullscreenOff();
     testGeometry();
     testPixels();
     puts("Configuration, geometry and pixel tests passed");

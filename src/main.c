@@ -152,14 +152,56 @@ static void spaceChanged(uint32_t type, void *data, size_t length, void *context
     requestRefresh();
 }
 
+// Without NSApplication we must drain our WindowServer connection ourselves.
+// Pulling the next event also dispatches pending SkyLight notifications, even
+// when there is no input event to return.
+static void drainEvents(CFMachPortRef port, void *message, CFIndex size, void *context) {
+    (void)port;
+    (void)message;
+    (void)size;
+    (void)context;
+    CGEventRef event;
+    while ((event = CGEventCreateNextEvent(connection))) CFRelease(event);
+}
+
+static CFRunLoopSourceRef createEventSource(void) {
+    mach_port_t port = MACH_PORT_NULL;
+    if (SLSGetEventPort(connection, &port) || !MACH_PORT_VALID(port)) return NULL;
+    CFMachPortRef events = CFMachPortCreateWithPort(NULL, port, drainEvents, NULL, NULL);
+    if (!events) return NULL;
+    CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(NULL, events, 0);
+    CFRelease(events);
+    return source;
+}
+
 static void watchSpaces(bool enable) {
-    static bool watching;
-    if (enable == watching) return;
-    CGError status = enable
-        ? SLSRegisterConnectionNotifyProc(connection, spaceChanged, SpaceChanged, NULL)
-        : SLSRemoveConnectionNotifyProc(connection, spaceChanged, SpaceChanged, NULL);
-    if (!status) watching = enable;
-    else fprintf(stderr, "Cannot update Space notifications (SkyLight error %d)\n", status);
+    static CFRunLoopSourceRef source;
+    if (enable == (source != NULL)) return;
+    if (!enable) {
+        CGError status = SLSRemoveConnectionNotifyProc(connection, spaceChanged, SpaceChanged, NULL);
+        if (status) {
+            fprintf(stderr, "Cannot stop Space notifications (SkyLight error %d)\n", status);
+            return;
+        }
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
+        CFRelease(source);
+        source = NULL;
+        return;
+    }
+
+    source = createEventSource();
+    if (!source) {
+        fprintf(stderr, "Cannot listen for WindowServer events\n");
+        return;
+    }
+    CGError status = SLSRegisterConnectionNotifyProc(connection, spaceChanged, SpaceChanged, NULL);
+    if (status) {
+        fprintf(stderr, "Cannot start Space notifications (SkyLight error %d)\n", status);
+        CFRelease(source);
+        source = NULL;
+        return;
+    }
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
 }
 
 static void reload(void) {

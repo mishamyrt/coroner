@@ -4,6 +4,12 @@
 Intel on branch pushes and pull requests. Run `make test-windows` locally in
 a logged-in macOS session for the live SkyLight tests.
 
+To check Space notifications, run Coroner with
+`{"radius":24,"fullscreen":{"radius":0}}`. Enter and exit native full screen
+on each display without restarting Coroner or reloading the configuration.
+Only the display entering full screen should lose its corners. Check that they
+return on exit, then hide and show the masks with SIGUSR1 and repeat.
+
 ## Set up signing and tap access
 
 The [release workflow](.github/workflows/release.yml) expects a self-signed

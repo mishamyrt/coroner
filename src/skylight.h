@@ -4,6 +4,8 @@
 
 // Private ABI. Keep declarations here so changes in macOS are easy to audit.
 extern int SLSMainConnectionID(void);
+extern CGError SLSGetEventPort(int, mach_port_t *);
+extern CGEventRef CGEventCreateNextEvent(int);
 extern CGError CGSNewRegionWithRect(CGRect *, CFTypeRef *);
 extern CFTypeRef CGRegionCreateEmptyRegion(void);
 extern CGError SLSNewWindowWithOpaqueShapeAndContext(int, int, CFTypeRef, CFTypeRef, int,
