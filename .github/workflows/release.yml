@@ -1,0 +1,144 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check release tag, build and test
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          version="$(make -s version)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "v$version"
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          make test
+          test "$(lipo -archs build/coroner)" = "$EXPECTED_ARCH"
+      - name: Write signing certificate
+        env:
+          SIGNING_CERTIFICATE: ${{ secrets.CORONER_SIGNING_CERTIFICATE }}
+          SIGNING_PASSWORD: ${{ secrets.CORONER_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${SIGNING_CERTIFICATE:?CORONER_SIGNING_CERTIFICATE is not set}"
+          : "${SIGNING_PASSWORD:?CORONER_SIGNING_CERTIFICATE_PASSWORD is not set}"
+          printf '%s' "$SIGNING_CERTIFICATE" | base64 -D > "$RUNNER_TEMP/coroner-signing.p12"
+      - name: Sign release binary
+        uses: indygreg/apple-code-sign-action@5e7a4a01fe4dffe948ef3bcf1f4538d963cb0c72 # v1.2
+        with:
+          input_path: build/coroner
+          p12_file: ${{ runner.temp }}/coroner-signing.p12
+          p12_password: ${{ secrets.CORONER_SIGNING_CERTIFICATE_PASSWORD }}
+          rcodesign_version: "0.29.0"
+          sign_args: |
+            --binary-identifier
+            co.myrt.coroner
+            --timestamp-url
+            none
+      - name: Remove signing certificate
+        if: always()
+        run: rm -f "$RUNNER_TEMP/coroner-signing.p12"
+      - name: Verify signature
+        run: |
+          codesign --verify --strict --verbose=2 build/coroner
+          codesign --display --verbose=4 build/coroner 2>&1 | grep -Fx 'Identifier=co.myrt.coroner'
+          codesign --display --extract-certificates="$RUNNER_TEMP/coroner-cert-" build/coroner
+          test -s "$RUNNER_TEMP/coroner-cert-0"
+          test "$(./build/coroner --version)" = "$(make -s version)"
+      - name: Package signed binary and example
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p dist
+          COPYFILE_DISABLE=1 tar -czf "dist/coroner_${GITHUB_REF_NAME}_darwin_${ARCH}.tar.gz" \
+            config.example.json LICENSE -C build coroner
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Checkout Homebrew tap
+        uses: actions/checkout@v7
+        with:
+          repository: mishamyrt/homebrew-tap
+          ref: main
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS \
+              --verify-tag --draft --generate-notes --title "$GITHUB_REF_NAME"
+          fi
+          # On a rerun, use the existing release assets rather than replacing them.
+          gh release download "$GITHUB_REF_NAME" --dir published \
+            --pattern "coroner_${GITHUB_REF_NAME}_darwin_*.tar.gz" --pattern SHA256SUMS
+          (cd published && sha256sum -c SHA256SUMS)
+          python3 scripts/homebrew_formula.py "$(make -s version)" "$GITHUB_REPOSITORY" published \
+            > coroner.rb
+          ruby -c coroner.rb
+          if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true ]; then
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          fi
+      - name: Update Homebrew tap
+        working-directory: homebrew-tap
+        run: |
+          if [ -f Formula/coroner.rb ]; then
+            current=$(awk -F '"' '/^  version "/ {print $2; exit}' Formula/coroner.rb)
+            if dpkg --compare-versions "$current" gt "${GITHUB_REF_NAME#v}"; then
+              echo "The tap already has a newer release ($current)"
+              exit 0
+            fi
+          fi
+          cp ../coroner.rb Formula/coroner.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/coroner.rb
+          if git diff --cached --quiet; then
+            echo "Formula is already up to date"
+            exit 0
+          fi
+          git commit -m "chore: update coroner to ${GITHUB_REF_NAME}"
+          git pull --rebase origin main
+          git push origin HEAD:main

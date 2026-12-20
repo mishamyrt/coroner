@@ -1,0 +1,17 @@
+{
+  "radius": 32,
+  "curve": "continuous",
+  "topInset": 32,
+  "builtIn": {
+    "topLeft": 24,
+    "topRight": 24,
+    "fullscreen": {
+      "radius": 0,
+      "topInset": 32
+    }
+  },
+  "external": {
+    "radius": 24,
+    "curve": "circular"
+  }
+}
